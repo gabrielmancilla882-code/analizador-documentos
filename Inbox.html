@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Analizador de Documentos IA</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.4.2/mammoth.browser.min.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  :root{
+    --ink:#20163d;
+    --violet-900:#2c1a52;
+    --violet-700:#4b2d8f;
+    --violet-500:#6f42c1;
+    --violet-300:#a486e0;
+    --lilac-100:#efe9fb;
+    --paper:#fbfaff;
+    --line:#e2d9f5;
+    --ok:#1e8a5b;
+    --err:#c23c3c;
+    --amber:#b8860b;
+  }
+
+  body{
+    font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;
+    background:
+      radial-gradient(circle at 15% -10%, #3a2170 0%, transparent 45%),
+      radial-gradient(circle at 100% 0%, #1b1030 0%, transparent 55%),
+      linear-gradient(160deg,#1b1030 0%,#2c1a52 55%,#4b2d8f 100%);
+    min-height:100vh;
+    color:var(--ink);
+    padding:32px 16px;
+  }
+
+  .shell{
+    max-width:960px;
+    margin:0 auto;
+    display:grid;
+    gap:20px;
+  }
+
+  header.top{
+    text-align:center;
+    color:#f4f1ff;
+    margin-bottom:4px;
+  }
+  header.top h1{
+    font-size:26px;
+    letter-spacing:.3px;
+    font-weight:700;
+  }
+  header.top p{
+    color:#cdbdf2;
+    font-size:13px;
+    margin-top:6px;
+  }
+
+  .card{
+    background:var(--paper);
+    border:1px solid var(--line);
+    border-radius:18px;
+    box-shadow:0 20px 60px rgba(15,5,40,.35);
+    padding:28px;
+  }
+
+  /* --- Drop zone --- */
+  .drop-zone{
+    border:2px dashed var(--violet-500);
+    border-radius:14px;
+    padding:38px 24px;
+    text-align:center;
+    cursor:pointer;
+    background:var(--lilac-100);
+    transition:.25s ease;
+  }
+  .drop-zone:hover{ border-color:var(--violet-700); background:#e6ddfa; }
+  .drop-zone.dragover{ border-color:var(--violet-700); background:#ddd0f7; transform:scale(1.01); }
+  .drop-zone .icon{ font-size:44px; display:block; margin-bottom:10px; }
+  .drop-zone p{ color:var(--violet-900); font-size:15px; margin-bottom:4px; font-weight:600; }
+  .drop-zone .hint{ color:#7e6ba8; font-size:12.5px; }
+  .file-input{ display:none; }
+
+  .support-note{
+    margin-top:12px;
+    font-size:12px;
+    color:#8a7ab0;
+    text-align:center;
+  }
+
+  /* --- current file --- */
+  .file-card{
+    display:none;
+    align-items:center;
+    gap:14px;
+    padding:14px 16px;
+    border-radius:12px;
+    background:var(--lilac-100);
+    border-left:4px solid var(--violet-500);
+    margin-top:16px;
+  }
+  .file-card.show{ display:flex; }
+  .file-card.error{ border-left-color:var(--err); background:#fbeaea; }
+  .file-emoji{ font-size:30px; }
+  .file-meta{ flex:1; min-width:0; }
+  .file-meta .fname{ font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .file-meta .fsub{ font-size:12px; color:#6f6089; margin-top:2px; }
+  .file-clear{
+    background:#ff6b6b; color:#fff; border:none; border-radius:8px;
+    padding:8px 12px; font-size:12.5px; cursor:pointer;
+  }
+  .file-clear:hover{ background:#ee5a5a; }
+
+  .status-line{
+    margin-top:14px;
+    font-size:13px;
+    display:none;
+    align-items:center;
+    gap:8px;
+    color:var(--violet-700);
+  }
+  .status-line.show{ display:flex; }
+  .spinner{
+    width:14px; height:14px; border-radius:50%;
+    border:2px solid var(--violet-300); border-top-color:var(--violet-700);
+    animation:spin .8s linear infinite;
+  }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+
+  .error-box{
+    display:none;
+    margin-top:14px;
+    background:#fbeaea;
+    border:1px solid #f0c4c4;
+    color:var(--err);
+    padding:12px 14px;
+    border-radius:10px;
+    font-size:13px;
+  }
+  .error-box.show{ display:block; }
+
+  /* --- summary --- */
+  .summary-card{ display:none; }
+  .summary-card.show{ display:block; }
+  .summary-head{
+    display:flex; align-items:center; justify-content:space-between;
+    margin-bottom:12px;
+  }
+  .summary-head h2{ font-size:17px; color:var(--violet-900); }
+  .char-badge{
+    font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:999px;
+    background:var(--lilac-100); color:var(--violet-700); border:1px solid var(--line);
+  }
+  .char-badge.warn{ background:#fdf1dc; color:var(--amber); border-color:#f0dcae; }
+  .summary-text{
+    font-size:14px; line-height:1.65; color:#2e2450;
+    max-height:340px; overflow-y:auto; padding-right:6px;
+    white-space:pre-wrap;
+  }
+  .summary-text::-webkit-scrollbar{ width:6px; }
+  .summary-text::-webkit-scrollbar-thumb{ background:var(--violet-300); border-radius:6px; }
+
+  /* --- chat --- */
+  .chat-card{ display:none; }
+  .chat-card.show{ display:block; }
+  .chat-card h2{ font-size:17px; color:var(--violet-900); margin-bottom:4px; }
+  .chat-sub{ font-size:12.5px; color:#8a7ab0; margin-bottom:16px; }
+
+  .messages{
+    display:flex; flex-direction:column; gap:10px;
+    max-height:360px; overflow-y:auto; margin-bottom:14px; padding-right:4px;
+  }
+  .messages::-webkit-scrollbar{ width:6px; }
+  .messages::-webkit-scrollbar-thumb{ background:var(--violet-300); border-radius:6px; }
+
+  .msg{ max-width:82%; padding:10px 14px; border-radius:14px; font-size:13.5px; line-height:1.5; }
+  .msg.user{ align-self:flex-end; background:var(--violet-500); color:#fff; border-bottom-right-radius:4px; }
+  .msg.bot{ align-self:flex-start; background:var(--lilac-100); color:var(--ink); border-bottom-left-radius:4px; }
+  .msg.bot.declined{ background:#fdf1dc; color:#7a5b06; border:1px solid #f0dcae; }
+  .msg.bot.pending{ background:var(--lilac-100); color:#7e6ba8; font-style:italic; }
+
+  .chat-input-row{ display:flex; gap:10px; }
+  .chat-input-row input{
+    flex:1; padding:12px 14px; border-radius:10px; border:1px solid var(--line);
+    font-size:13.5px; outline:none; background:#fff;
+  }
+  .chat-input-row input:focus{ border-color:var(--violet-500); }
+  .chat-input-row button{
+    padding:12px 20px; border:none; border-radius:10px; font-weight:700; font-size:13.5px;
+    background:linear-gradient(135deg,var(--violet-500),var(--violet-700)); color:#fff; cursor:pointer;
+  }
+  .chat-input-row button:disabled{ opacity:.5; cursor:not-allowed; }
+
+  .empty-hint{ text-align:center; color:#a597c9; font-size:12.5px; padding:10px 0; }
+
+  @media (max-width:600px){
+    .card{ padding:20px; }
+    .drop-zone{ padding:28px 16px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <header class="top">
+    <h1>📎 Analizador de Documentos</h1>
+    <p>Sube un archivo, obtén un resumen completo y pregúntale lo que quieras</p>
+  </header>
+
+  <div class="card">
+    <div class="drop-zone" id="dropZone">
+      <span class="icon">☁️</span>
+      <p>Arrastra tu archivo aquí</p>
+      <span class="hint">o haz clic para seleccionar · máx. 50 MB</span>
+      <input type="file" id="fileInput" class="file-input" accept=".txt,.md,.pdf,.docx">
+    </div>
+    <div class="support-note">Formatos soportados para análisis: .txt · .md · .pdf · .docx</div>
+
+    <div class="file-card" id="fileCard">
+      <div class="file-emoji" id="fileEmoji">📄</div>
+      <div class="file-meta">
+        <div class="fname" id="fileName"></div>
+        <div class="fsub" id="fileSub"></div>
+      </div>
+      <button class="file-clear" onclick="clearAll()">Quitar</button>
+    </div>
+
+    <div class="status-line" id="statusLine">
+      <div class="spinner"></div>
+      <span id="statusText">Procesando…</span>
+    </div>
+
+    <div class="error-box" id="errorBox"></div>
+  </div>
+
+  <div class="card summary-card" id="summaryCard">
+    <div class="summary-head">
+      <h2>📝 Resumen del documento</h2>
+      <span class="char-badge" id="charBadge">0 caracteres</span>
+    </div>
+    <div class="summary-text" id="summaryText"></div>
+  </div>
+
+  <div class="card chat-card" id="chatCard">
+    <h2>💬 Pregúntale al documento</h2>
+    <p class="chat-sub">Las respuestas se basan únicamente en el contenido cargado.</p>
+    <div class="messages" id="messages">
+      <div class="empty-hint" id="emptyHint">Aún no hay preguntas. Escribe la primera abajo.</div>
+    </div>
+    <div class="chat-input-row">
+      <input type="text" id="chatInput" placeholder="Ej: ¿Quién es el protagonista?" onkeydown="if(event.key==='Enter')sendQuestion()">
+      <button id="sendBtn" onclick="sendQuestion()">Preguntar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const MAX_SIZE = 50 * 1024 * 1024;
+const SUMMARY_MIN = 5000;
+const SUMMARY_MAX = 10000;
+const MODEL = "claude-sonnet-4-6";
+const MAX_CONTEXT_CHARS = 180000; // safety cap on how much raw text we send per request
+
+const dropZone   = document.getElementById('dropZone');
+const fileInput  = document.getElementById('fileInput');
+const fileCard   = document.getElementById('fileCard');
+const fileEmoji  = document.getElementById('fileEmoji');
+const fileName   = document.getElementById('fileName');
+const fileSub    = document.getElementById('fileSub');
+const statusLine = document.getElementById('statusLine');
+const statusText = document.getElementById('statusText');
+const errorBox   = document.getElementById('errorBox');
+const summaryCard= document.getElementById('summaryCard');
+const summaryText= document.getElementById('summaryText');
+const charBadge  = document.getElementById('charBadge');
+const chatCard   = document.getElementById('chatCard');
+const messagesEl = document.getElementById('messages');
+const emptyHint  = document.getElementById('emptyHint');
+const chatInput  = document.getElementById('chatInput');
+const sendBtn    = document.getElementById('sendBtn');
+
+let documentText = '';    // full extracted text of the document
+let documentSummary = ''; // generated summary
+let qaHistory = [];       // {role:'user'|'assistant', content:string}
+let busy = false;
+
+// ---------- drag & drop / picker ----------
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) handleFile(e.target.files[0]);
+  fileInput.value = '';
+});
+
+function formatSize(bytes){
+  if (bytes === 0) return '0 B';
+  const k = 1024, sizes = ['B','KB','MB','GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k,i)).toFixed(2)) + ' ' + sizes[i];
+}
+
+function extOf(name){
+  const m = name.toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : '';
+}
+
+function emojiFor(ext){
+  if (ext === 'pdf') return '📄';
+  if (ext === 'docx') return '📝';
+  if (ext === 'md') return '🗒️';
+  return '📃';
+}
+
+function showError(msg){
+  errorBox.textContent = msg;
+  errorBox.classList.add('show');
+}
+function clearError(){
+  errorBox.textContent = '';
+  errorBox.classList.remove('show');
+}
+function setStatus(msg){
+  if (!msg){ statusLine.classList.remove('show'); return; }
+  statusText.textContent = msg;
+  statusLine.classList.add('show');
+}
+
+function clearAll(){
+  documentText = '';
+  documentSummary = '';
+  qaHistory = [];
+  fileCard.classList.remove('show','error');
+  summaryCard.classList.remove('show');
+  chatCard.classList.remove('show');
+  messagesEl.innerHTML = '';
+  emptyHint.style.display = 'block';
+  messagesEl.appendChild(emptyHint);
+  clearError();
+  setStatus('');
+  chatInput.value = '';
+}
+
+// ---------- text extraction ----------
+async function extractText(file, ext){
+  if (ext === 'txt' || ext === 'md'){
+    return await file.text();
+  }
+  if (ext === 'pdf'){
+    if (!window.pdfjsLib) throw new Error('No se pudo cargar el lector de PDF.');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    let text = '';
+    for (let p = 1; p <= pdf.numPages; p++){
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      text += content.items.map(it => it.str).join(' ') + '\n\n';
+    }
+    return text;
+  }
+  if (ext === 'docx'){
+    if (!window.mammoth) throw new Error('No se pudo cargar el lector de DOCX.');
+    const buf = await file.arrayBuffer();
+    const result = await mammoth.extractRawText({ arrayBuffer: buf });
+    return result.value;
+  }
+  throw new Error('Formato no soportado.');
+}
+
+// ---------- Claude API helper ----------
+async function callClaude(system, messages, maxTokens){
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: maxTokens || 2000,
+      system: system,
+      messages: messages
+    })
+  });
+  if (!response.ok){
+    throw new Error('Error de la API (' + response.status + ')');
+  }
+  const data = await response.json();
+  return (data.content || [])
+    .filter(b => b.type === 'text')
+    .map(b => b.text)
+    .join('\n')
+    .trim();
+}
+
+function truncateForContext(text){
+  if (text.length <= MAX_CONTEXT_CHARS) return text;
+  return text.slice(0, MAX_CONTEXT_CHARS) + '\n\n[...documento truncado por longitud...]';
+}
+
+// ---------- summary generation ----------
+async function generateSummary(text){
+  const docForModel = truncateForContext(text);
+
+  const system = `Eres un asistente experto en analizar documentos de cualquier tipo, incluyendo obras de ficción (fantasía, ciencia ficción, romance, etc.), textos técnicos, artículos, informes o cualquier otro género.
+Tu tarea es producir un resumen exhaustivo, en español, del documento que te entrega el usuario.
+
+El resumen debe:
+- Cubrir TODO lo relevante: si es una obra narrativa, incluye personajes principales y secundarios, trama, ambientación, conflictos, tono y temas; si es un documento no narrativo, cubre sus secciones, argumentos, datos y conclusiones clave.
+- Basarse EXCLUSIVAMENTE en el contenido del documento proporcionado. No inventes ni completes información que no esté presente.
+- Tener una extensión de entre ${SUMMARY_MIN} y ${SUMMARY_MAX} caracteres (contando espacios). Este rango es un requisito estricto.
+- Estar escrito en prosa clara, en párrafos, sin encabezados de markdown ni viñetas.
+- Responder SOLO con el resumen, sin introducciones ni comentarios adicionales.`;
+
+  let messages = [{ role: 'user', content: `Aquí está el documento:\n\n${docForModel}\n\nGenera el resumen siguiendo las instrucciones.` }];
+
+  let summary = await callClaude(system, messages, 4096);
+
+  // up to 2 correction passes to land inside the required range
+  for (let attempt = 0; attempt < 2 && (summary.length < SUMMARY_MIN || summary.length > SUMMARY_MAX); attempt++){
+    const diff = summary.length < SUMMARY_MIN ? 'ampliar con más detalle (sin inventar nada nuevo, solo profundizando en lo ya presente en el documento)' : 'acortar';
+    messages.push({ role: 'assistant', content: summary });
+    messages.push({ role: 'user', content: `Tu resumen tiene ${summary.length} caracteres. Necesito que esté entre ${SUMMARY_MIN} y ${SUMMARY_MAX} caracteres exactamente. Debes ${diff} el resumen para cumplir ese rango. Responde solo con el resumen corregido, completo.` });
+    summary = await callClaude(system, messages, 4096);
+  }
+
+  // hard clamp as a last resort, cutting at a sentence boundary
+  if (summary.length > SUMMARY_MAX){
+    let cut = summary.slice(0, SUMMARY_MAX);
+    const lastDot = cut.lastIndexOf('.');
+    if (lastDot > SUMMARY_MIN) cut = cut.slice(0, lastDot + 1);
+    summary = cut;
+  }
+
+  return summary;
+}
+
+// ---------- main file handler ----------
+async function handleFile(file){
+  if (busy) return;
+  clearError();
+
+  const ext = extOf(file.name);
+  const supported = ['txt','md','pdf','docx'];
+
+  fileCard.classList.add('show');
+  fileEmoji.textContent = emojiFor(ext);
+  fileName.textContent = file.name;
+  fileSub.textContent = formatSize(file.size);
+
+  if (file.size > MAX_SIZE){
+    fileCard.classList.add('error');
+    fileSub.textContent = `Excede 50 MB (${formatSize(file.size)})`;
+    showError('El archivo supera el límite de 50 MB.');
+    return;
+  }
+  if (!supported.includes(ext)){
+    fileCard.classList.add('error');
+    showError('Formato no soportado. Usa .txt, .md, .pdf o .docx.');
+    return;
+  }
+
+  fileCard.classList.remove('error');
+  summaryCard.classList.remove('show');
+  chatCard.classList.remove('show');
+  qaHistory = [];
+  messagesEl.innerHTML = '';
+  emptyHint.style.display = 'block';
+  messagesEl.appendChild(emptyHint);
+
+  busy = true;
+  try{
+    setStatus('Extrayendo texto del archivo…');
+    documentText = await extractText(file, ext);
+
+    if (!documentText || documentText.trim().length < 50){
+      throw new Error('No se pudo extraer suficiente texto de este archivo.');
+    }
+
+    setStatus('Generando resumen (esto puede tardar un momento)…');
+    documentSummary = await generateSummary(documentText);
+
+    summaryText.textContent = documentSummary;
+    const len = documentSummary.length;
+    charBadge.textContent = `${len.toLocaleString('es-ES')} caracteres`;
+    charBadge.classList.toggle('warn', len < SUMMARY_MIN || len > SUMMARY_MAX);
+    summaryCard.classList.add('show');
+    chatCard.classList.add('show');
+    setStatus('');
+  } catch(err){
+    console.error(err);
+    fileCard.classList.add('error');
+    showError('Ocurrió un error al procesar el archivo: ' + err.message);
+    setStatus('');
+  } finally {
+    busy = false;
+  }
+}
+
+// ---------- chat / Q&A ----------
+function appendMessage(role, text, variant){
+  emptyHint.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = 'msg ' + role + (variant ? ' ' + variant : '');
+  div.textContent = text;
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+  return div;
+}
+
+async function sendQuestion(){
+  if (busy) return;
+  const question = chatInput.value.trim();
+  if (!question || !documentText) return;
+
+  chatInput.value = '';
+  appendMessage('user', question);
+  const pending = appendMessage('bot', 'Pensando…', 'pending');
+
+  busy = true;
+  sendBtn.disabled = true;
+
+  try{
+    const docForModel = truncateForContext(documentText);
+    const system = `Eres un asistente que responde preguntas ÚNICAMENTE sobre el siguiente documento cargado por el usuario. Reglas estrictas:
+- Solo puedes usar información que esté explícitamente en el documento.
+- Si la pregunta trata sobre eventos, personajes o información que NO aparece en el documento (por ejemplo, continuaciones, secuelas, "qué pasa después", finales no incluidos, o cualquier tema no relacionado con el documento), responde EXACTAMENTE con: "No puedo responder eso: no forma parte del documento cargado." y nada más.
+- No inventes, no especules y no completes vacíos de la trama o del contenido.
+- Responde de forma clara y directa, en español.
+
+DOCUMENTO:
+${docForModel}`;
+
+    const messages = [...qaHistory, { role: 'user', content: question }];
+    const answer = await callClaude(system, messages, 1024);
+
+    const isDeclined = answer.trim().startsWith('No puedo responder eso');
+    pending.remove();
+    appendMessage('bot', answer, isDeclined ? 'declined' : null);
+
+    qaHistory.push({ role: 'user', content: question });
+    qaHistory.push({ role: 'assistant', content: answer });
+    // keep history bounded
+    if (qaHistory.length > 20) qaHistory = qaHistory.slice(-20);
+  } catch(err){
+    console.error(err);
+    pending.remove();
+    appendMessage('bot', 'Ocurrió un error al consultar el documento. Intenta de nuevo.', 'declined');
+  } finally {
+    busy = false;
+    sendBtn.disabled = false;
+  }
+}
+</script>
+
+</body>
+</html>
